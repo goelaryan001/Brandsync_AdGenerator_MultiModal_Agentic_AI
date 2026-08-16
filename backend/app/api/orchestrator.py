@@ -264,13 +264,11 @@ def _cleanup_local_artifacts(session_id: str) -> None:
 
 
 async def run_full_pipeline(session: Session, url: str, force_regenerate: bool = False) -> None:
-    """Run Strategist→Critic→Director, then stop and wait for a human to
-    approve a hero image before Post-Production spends money on Veo.
+    """Run Strategist→Critic→Director→Post-Production end-to-end.
 
     Checks the cloud cache first (unless force_regenerate) — a hit skips
-    every paid API call entirely. A fresh run pauses after ranking; the
-    frontend calls select_hero_image (approve the winner, or override it)
-    to actually continue into Post-Production and get cached.
+    every paid API call entirely. On a fresh success, the result is cached
+    for next time.
     """
     try:
         cached = None if force_regenerate else await _cache_lookup(url)
@@ -280,31 +278,14 @@ async def run_full_pipeline(session: Session, url: str, force_regenerate: bool =
 
         await _run_strategist_phase(session, url)
         await _run_director_phase(session)
-        await _pause_for_hero_approval(session)
+        await _run_post_production_phase(session)
+        await _cache_save(session, url)
     except Exception as e:
         session.error = str(e)
         await session.emit("system", "error", f"Pipeline failed: {e}")
     finally:
         session.finished = True
-        await session.event_queue.put(None)
-
-
-async def _pause_for_hero_approval(session: Session) -> None:
-    """Stop the pipeline right after ranking so a human signs off on the
-    hero image before Post-Production pays for Veo on it.
-
-    This is the expensive, hard-to-undo step (every candidate becomes a
-    Veo clip), so — same reasoning as reviewing an implementation plan
-    before code gets written — the ranker's pick is a recommendation a
-    person confirms, not a decision that silently executes."""
-    ranked = session.state.get("ranked_images") or []
-    winner_index = max(ranked, key=lambda r: r["score"])["candidate"]["index"] if ranked else None
-    await session.emit(
-        "system", "awaiting_approval",
-        "Candidates ready — approve a hero shot to generate the video.",
-        phase="creative_director",
-        winner_index=winner_index,
-    )
+        await session.event_queue.put(None)  # sentinel for SSE stream
 
 
 async def resume_pipeline(session: Session) -> None:
@@ -341,20 +322,12 @@ async def resume_pipeline(session: Session) -> None:
 
 
 async def select_hero_image(session: Session, candidate_index: int) -> None:
-    """Confirm which already-ranked candidate becomes the hero, then run
-    Post-Production. This is the one function behind two call sites:
+    """Manually override which already-generated candidate becomes the hero.
 
-    1. The normal path — the pre-Veo approval gate calls this with either
-       the ranker's own winner (a plain "approve") or a different index (an
-       override), before any video has been generated for this round.
-    2. A post-hoc override — the user changes their mind after already
-       seeing a finished video. Re-runs Post-Production (and pays for Veo
-       again) since the video frames have to match the new hero.
-
-    Veo only takes one starting frame, so a "wrong" auto-ranked pick (e.g. a
-    generic shot over one with visible branding) needs a real swap, not just
-    a note — this re-points asset_bundle at a candidate already on disk and
-    re-runs only Post-Production, no re-scraping/re-briefing/re-imaging.
+    Veo only takes one starting frame, so when the auto-ranker picks the
+    wrong candidate (e.g. a generic shot over one with visible branding),
+    this swaps in a candidate that's already on disk and re-runs only
+    Post-Production — no re-scraping, re-briefing, or re-generating images.
     """
     try:
         ranked = session.state.get("ranked_images") or []
@@ -362,25 +335,14 @@ async def select_hero_image(session: Session, candidate_index: int) -> None:
         if not match:
             raise RuntimeError(f"No candidate with index {candidate_index} in ranked_images")
 
-        winner_index = max(ranked, key=lambda r: r["score"])["candidate"]["index"]
-        is_override = candidate_index != winner_index
-
         bundle = dict(session.state.get("asset_bundle") or {})
         bundle["hero_image_path"] = match["candidate"]["path"]
-        if is_override:
-            # Keep the ranker's original reasoning for context instead of
-            # discarding it — it's still useful to know why the AI ranked
-            # this one lower, even though a human overruled it.
-            bundle["image_ranking_reasoning"] = (
-                f"Manually selected by user, overriding the automatic ranking. "
-                f"Ranker's note on this shot: {match['reasoning']}"
-            )
+        bundle["image_ranking_reasoning"] = "Manually selected by user, overriding the automatic ranking."
         session.state["asset_bundle"] = bundle
 
         await session.emit(
             "creative_director", "message",
-            f"Hero image manually overridden to candidate {candidate_index}" if is_override
-            else "Hero image approved",
+            f"Hero image manually overridden to candidate {candidate_index}",
             asset_bundle=bundle,
             phase="creative_director",
         )
@@ -389,7 +351,7 @@ async def select_hero_image(session: Session, candidate_index: int) -> None:
         await _cache_save(session, session.state.get("source_url", ""))
     except Exception as e:
         session.error = str(e)
-        await session.emit("system", "error", f"Hero approval failed: {e}")
+        await session.emit("system", "error", f"Hero override failed: {e}")
     finally:
         session.finished = True
         await session.event_queue.put(None)

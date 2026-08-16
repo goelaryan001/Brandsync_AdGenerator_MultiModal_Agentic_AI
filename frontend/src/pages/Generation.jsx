@@ -4,7 +4,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { openEventStream, getSession, resumeSession, selectHero } from '../api/client.js';
+import { openEventStream, getSession, resumeSession } from '../api/client.js';
 import AgentColumn from '../components/AgentColumn.jsx';
 import BriefCard from '../components/BriefCard.jsx';
 import AssetGrid from '../components/AssetGrid.jsx';
@@ -38,7 +38,6 @@ export default function Generation() {
   const [streamClosed, setStreamClosed] = useState(false);
   const [activeAgent, setActiveAgent] = useState('strategist');
   const [retrying, setRetrying] = useState(false);
-  const [approving, setApproving] = useState(false);
 
   // Open SSE stream
   useEffect(() => {
@@ -155,16 +154,6 @@ export default function Generation() {
   const duration = session?.state?.final_duration;
   const hasError = session?.error;
 
-  // A fresh run pauses right after ranking, before Post-Production spends
-  // money on Veo — this is that pause. Clears itself next round because
-  // reopenStream() resets `events`, so it can't get stuck true after approval.
-  const awaitingApprovalEvent = useMemo(
-    () => [...events].reverse().find((e) => e.kind === 'awaiting_approval'),
-    [events]
-  );
-  const awaitingApproval = Boolean(awaitingApprovalEvent) && streamClosed && !hasError && !finalVideo;
-  const rankerWinnerIndex = awaitingApprovalEvent?.data?.winner_index;
-
   // Reset stream consumption and reopen — used whenever a background action
   // (feedback, retry, hero override) queues new agent activity on this session.
   // Deliberately does NOT clear `session` — the existing brief/assets/video
@@ -192,18 +181,6 @@ export default function Generation() {
     reopenStream();
   }
 
-  async function handleApprove(candidateIndex) {
-    setApproving(true);
-    try {
-      await selectHero(sessionId, candidateIndex);
-      reopenStream();
-    } catch (e) {
-      console.error('approve failed', e);
-    } finally {
-      setApproving(false);
-    }
-  }
-
   async function handleRetry() {
     setRetrying(true);
     try {
@@ -216,7 +193,7 @@ export default function Generation() {
     }
   }
 
-  const isLive = !streamClosed || hasError || awaitingApproval;
+  const isLive = !streamClosed || hasError;
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -236,9 +213,7 @@ export default function Generation() {
 
         <div className="inline-flex items-center gap-2 mt-4 mb-5 font-mono text-[11px] uppercase tracking-[0.18em] text-ink-400">
           {isLive && <span className="live-dot" />}
-          {awaitingApproval
-            ? 'Awaiting your approval'
-            : streamClosed && !hasError ? 'Pipeline complete' : 'Live'}
+          {streamClosed && !hasError ? 'Pipeline complete' : 'Live'}
         </div>
 
         {supervisorBanner && (
@@ -272,11 +247,9 @@ export default function Generation() {
       <main className="flex-1 h-screen overflow-y-auto px-10 py-8">
         <div className="flex items-baseline justify-between mb-8">
           <h1 className="font-display font-bold text-[32px] tracking-tightest leading-none">
-            {awaitingApproval ? 'Pick the hero shot.' : 'The team is at work.'}
+            The team is at work.
           </h1>
-          <span className="eyebrow">
-            {awaitingApproval ? 'Video generation starts after you approve' : 'Outputs appear as each agent finishes'}
-          </span>
+          <span className="eyebrow">Outputs appear as each agent finishes</span>
         </div>
 
         <div className="space-y-8">
@@ -287,10 +260,6 @@ export default function Generation() {
               rankedImages={ranked}
               bundle={bundle}
               onHeroChanged={handleHeroChanged}
-              awaitingApproval={awaitingApproval}
-              approving={approving}
-              onApprove={handleApprove}
-              rankerWinnerIndex={rankerWinnerIndex}
             />
           )}
           {finalVideo && (

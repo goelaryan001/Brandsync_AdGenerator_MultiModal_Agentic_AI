@@ -4,35 +4,15 @@
 import React, { useState } from 'react';
 import { pathToArtifact, selectHero } from '../api/client.js';
 
-export default function AssetGrid({
-  sessionId,
-  rankedImages,
-  bundle,
-  onHeroChanged,
-  awaitingApproval = false,
-  approving = false,
-  onApprove,
-  rankerWinnerIndex,
-}) {
+export default function AssetGrid({ sessionId, rankedImages, bundle, onHeroChanged }) {
   const [selected, setSelected] = useState(null);
   const [overriding, setOverriding] = useState(false);
-  // While awaiting approval, this is which candidate the "Approve" button
-  // will confirm — starts on the ranker's own pick, changes if the user
-  // taps a different candidate first.
-  const [pendingChoice, setPendingChoice] = useState(null);
 
   if (!rankedImages || rankedImages.length === 0) return null;
 
   // Sort: winner first
   const sorted = [...rankedImages].sort((a, b) => b.score - a.score);
-  // The actually-baked-in hero (from asset_bundle) beats the raw score sort
-  // once one exists — after a post-hoc override, the top *score* is still
-  // the AI's original pick, but the real hero is whatever's in the bundle.
-  const actualHeroIndex = bundle?.hero_image_path
-    ? rankedImages.find((r) => r.candidate.path === bundle.hero_image_path)?.candidate.index
-    : undefined;
-  const winnerIndex = actualHeroIndex ?? rankerWinnerIndex ?? sorted[0].candidate.index;
-  const choiceIndex = pendingChoice ?? winnerIndex;
+  const winnerIndex = sorted[0].candidate.index;
 
   async function useAsHero(candidateIndex) {
     setOverriding(true);
@@ -64,18 +44,15 @@ export default function AssetGrid({
         style={{ gridTemplateColumns: `repeat(${sorted.length}, minmax(0, 1fr))` }}
       >
         {sorted.map((r) => {
-          const isChosen = r.candidate.index === (awaitingApproval ? choiceIndex : winnerIndex);
+          const isWinner = r.candidate.index === winnerIndex;
           const isSelected = selected?.candidate.index === r.candidate.index;
           const src = pathToArtifact(sessionId, r.candidate.path);
           return (
             <button
               key={r.candidate.index}
-              onClick={() => {
-                setSelected(r);
-                if (awaitingApproval) setPendingChoice(r.candidate.index);
-              }}
+              onClick={() => setSelected(r)}
               className={`group relative aspect-square overflow-hidden rounded-xl border transition
-                ${isChosen ? 'border-coral shadow-[0_0_24px_rgba(124,92,252,0.25)]' : 'border-ink-700 hover:border-ink-500'}
+                ${isWinner ? 'border-coral shadow-[0_0_24px_rgba(124,92,252,0.25)]' : 'border-ink-700 hover:border-ink-500'}
                 ${isSelected ? 'ring-1 ring-bone/40' : ''}
               `}
             >
@@ -92,9 +69,9 @@ export default function AssetGrid({
               <div className="absolute bottom-1.5 right-1.5 font-mono text-[10px] bg-ink-900/80 rounded-md px-1.5 py-0.5 tabular-nums">
                 {r.score.toFixed(1)}
               </div>
-              {isChosen && (
+              {isWinner && (
                 <div className="absolute bottom-1.5 left-1.5 font-mono text-[10px] bg-coral text-bone rounded-md px-1.5 py-0.5 uppercase tracking-wider">
-                  {awaitingApproval ? 'Selected' : 'Hero'}
+                  Hero
                 </div>
               )}
             </button>
@@ -106,7 +83,7 @@ export default function AssetGrid({
         <div className="rule pt-4">
           <div className="flex items-baseline justify-between mb-2">
             <span className="eyebrow">Director's note · Image 0{selected.candidate.index + 1}</span>
-            {!awaitingApproval && selected.candidate.index !== winnerIndex && (
+            {selected.candidate.index !== winnerIndex && (
               <button
                 onClick={() => useAsHero(selected.candidate.index)}
                 disabled={overriding}
@@ -119,23 +96,6 @@ export default function AssetGrid({
           <p className="text-[14px] leading-snug text-bone/90">
             "{selected.reasoning}"
           </p>
-        </div>
-      )}
-
-      {awaitingApproval && (
-        <div className="rule mt-5 pt-5 flex items-center justify-between gap-4">
-          <p className="text-[13px] text-ink-400 leading-snug">
-            {choiceIndex === rankerWinnerIndex
-              ? `Gemini's pick: Image 0${rankerWinnerIndex + 1}. Approve to generate the video — or tap a different shot above first.`
-              : `You're going with Image 0${choiceIndex + 1} over Gemini's pick (0${rankerWinnerIndex + 1}).`}
-          </p>
-          <button
-            onClick={() => onApprove?.(choiceIndex)}
-            disabled={approving}
-            className="shrink-0 font-mono text-[11px] uppercase tracking-[0.15em] text-ink-900 bg-coral hover:bg-coral/90 rounded-full px-4 py-2 transition disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {approving ? 'Generating video…' : 'Approve & Generate Video'}
-          </button>
         </div>
       )}
 
