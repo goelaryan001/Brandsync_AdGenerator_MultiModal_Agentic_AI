@@ -55,7 +55,7 @@ export function openEventStream(sessionId, { onEvent, onEnd, onError }) {
   const es = new EventSource(`${BASE}/api/sessions/${sessionId}/events`);
 
   // Backend uses named SSE events — we listen on each kind so onEvent gets clean payloads.
-  const kinds = ['thinking', 'tool_call', 'tool_result', 'message', 'handoff', 'error', 'done'];
+  const kinds = ['thinking', 'tool_call', 'tool_result', 'message', 'handoff', 'error', 'done', 'awaiting_approval'];
   kinds.forEach((kind) => {
     es.addEventListener(kind, (e) => {
       try {

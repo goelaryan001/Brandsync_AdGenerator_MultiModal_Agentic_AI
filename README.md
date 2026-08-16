@@ -10,6 +10,8 @@ URL ──► Strategist ◄──critique/rebuttal──► Critic   (LoopAgent
         Creative Director
               │ images · music · voiceover
               ▼
+        Human approval ── picks/confirms hero image (before Veo runs)
+              ▼
         Post-Production ──► final.mp4
 
 User feedback → Supervisor classifies → routes to the exact responsible agent
@@ -110,15 +112,19 @@ Both agents run on **Claude Sonnet 4.6** — this loop is pure text reasoning, n
 
 ### 2. Creative Director
 
-Reads the approved brief, generates diverse image prompts, calls Nano Banana Pro in parallel, then ranks the candidates with a Gemini Flash multimodal call (sends all images + the brief, asks for JSON scores weighted toward brand identity — "does this image show *this specific business*, not a generic shot of the product category?"). The winner becomes the hero. Music (Lyria) and voiceover (Gemini TTS) are generated concurrently.
+Reads the approved brief, generates diverse image prompts, calls Nano Banana Pro in parallel, then ranks the candidates with a Gemini Flash multimodal call (sends all images + the brief, asks for JSON scores weighted toward brand identity — "does this image show *this specific business*, not a generic shot of the product category?"). The winner becomes the default hero, pending human approval (below). Music (Lyria) and voiceover (Gemini TTS) are generated concurrently.
 
-### 3. Post-Production
+### 3. Human approval gate
+
+The pipeline stops here, before any money is spent on video — Veo turns every candidate into a clip regardless of which one leads, so this is the one irreversible, paid step in the run. The frontend shows the ranked candidates with the AI's reasoning per image; a person either approves the ranker's pick with one click or taps a different candidate first. Only then does Post-Production start (`select_hero_image` in `orchestrator.py`, `awaiting_approval` SSE event). The same endpoint also handles a post-hoc override after a video already exists — that path re-runs Post-Production (and re-pays for Veo) since the video frames have to match the new hero.
+
+### 4. Post-Production
 
 Writes Veo motion descriptions for each candidate image, calls Veo 3.1 Lite image-to-video in parallel (one clip per image, each a long-running async operation polled to completion), concatenates the clips, and mixes with music and voiceover via FFmpeg — voiceover at full volume, music ducked 14 dB. Total video length scales with the number of candidate images.
 
 Veo retries up to 3 times with backoff on transient backend failures. Safety-filtered content is not retried (same image+prompt would fail identically).
 
-### 4. Feedback loop
+### 5. Feedback loop
 
 The Supervisor (Gemini Flash) classifies the user's feedback and routes it to the exact responsible agent and asset:
 

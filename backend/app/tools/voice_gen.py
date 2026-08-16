@@ -31,8 +31,20 @@ async def generate_voiceover(
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "voiceover.wav"
 
-    # Prepend a style instruction; Gemini TTS responds to natural-language prosody hints
-    styled_input = f"Say the following in a {tone_hint}: {script}"
+    # Gemini TTS reads a flat "say this in tone X" instruction very literally,
+    # which is what produced the robotic read — a real voice actor gets a
+    # scene and a character, not just an adjective. Framing this as a person
+    # (not a TTS engine) reading real copy, with explicit pacing/emphasis
+    # guidance, measurably softens the delivery.
+    styled_input = (
+        f"You are a professional voice actor recording a TV commercial voiceover, "
+        f"not a text-to-speech engine reading text aloud. Your delivery is {tone_hint}. "
+        f"Speak at a natural, unhurried conversational pace, with the pitch, emphasis, "
+        f"and micro-pauses a real announcer uses — vary your intonation across the "
+        f"sentence instead of a flat, evenly-paced read. Take a brief natural pause "
+        f"before the final call-to-action so it lands.\n\n"
+        f"Read this exactly as written:\n{script}"
+    )
 
     def _call() -> tuple[str, float]:
         client = genai.Client()
