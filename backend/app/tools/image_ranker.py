@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import re
 from pathlib import Path
 
@@ -23,9 +24,11 @@ You are a senior art director evaluating hero-image candidates for a video ad.
 The brief:
 {brief_summary}
 
-You are looking at {n} candidate images. For each, score it 0-10 on how well it would
-serve as the OPENING FRAME of an 8-second video ad for this brand. Consider, in order
-of importance:
+You are looking at {n} candidate images, each preceded by a label stating its
+candidate index (the images are shown in randomized order, not index order —
+use the label, not position, to identify each one). For each, score it 0-10 on
+how well it would serve as the OPENING FRAME of an 8-second video ad for this
+brand. Consider, in order of importance:
 - Brand identity: does this image visibly belong to THIS SPECIFIC business —
   logo, signage, packaging, or other distinctive brand marks — or is it a generic
   shot of the product category that could be any competitor's? A generic-but-pretty
@@ -56,9 +59,19 @@ async def rank_images(
 
     def _call() -> list[RankedImage]:
         client = genai.Client()
+        # Shuffle presentation order per call — LLM-as-judge research documents
+        # position bias (a judge favoring whichever slot, not whichever content,
+        # sits first/last). Candidates always arrive in the same generation
+        # order, so without this the same slot would win disproportionately
+        # across every single ranking this system ever runs. Each image is
+        # labeled with its real index so shuffling doesn't affect correctness.
+        shuffled = candidates.copy()
+        random.shuffle(shuffled)
+
         parts: list = [_RANK_PROMPT.format(n=len(candidates), brief_summary=brief_summary)]
-        for c in candidates:
+        for c in shuffled:
             data = Path(c.path).read_bytes()
+            parts.append(f"Candidate index {c.index}:")
             parts.append(
                 genai_types.Part.from_bytes(data=data, mime_type="image/png")
             )

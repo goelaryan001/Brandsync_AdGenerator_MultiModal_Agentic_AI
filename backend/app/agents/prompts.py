@@ -99,6 +99,12 @@ WORKFLOW (use tools in this order):
    name, logo, signage, or distinctively-branded packaging from the brief — not
    just a generic shot of the product category. A pizza photo with no Papa
    John's anywhere in frame is a failed prompt regardless of how good it looks.
+   If any prompt includes people, vary who appears across the {settings.IMAGE_CANDIDATES}
+   prompts (age, gender, skin tone, body type) rather than letting every
+   candidate default to the same look — image models default to narrow,
+   stereotyped representation unless told otherwise, even when the brief
+   never mentions demographics. Only narrow this if the brief's target
+   audience specifically calls for it.
 2. Call `generate_and_rank_images` with those {settings.IMAGE_CANDIDATES} prompts. The tool
    generates them with Nano Banana Pro, then has Gemini visually rank them. The
    winning image is the hero shot.
@@ -127,7 +133,10 @@ WORKFLOW:
    diverse image prompts that address the feedback while staying true to the
    brief's brand identity requirements — every prompt must still show the
    actual business (logo, signage, or distinctive packaging), not a generic
-   shot of the product category.
+   shot of the product category. If any prompt includes people, vary who
+   appears across the candidates (age, gender, skin tone, body type) rather
+   than defaulting every candidate to the same look, unless the brief's
+   target audience specifically calls for a narrower depiction.
 2. Call `generate_and_rank_images` with those prompts.
 """
 

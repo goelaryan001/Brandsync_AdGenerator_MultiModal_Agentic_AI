@@ -111,6 +111,15 @@ Every candidate image Nano Banana Pro generates becomes its own paid Veo clip re
 - **Frontend**: `AssetGrid.jsx` renders the ranked candidates with the ranker's reasoning per image and an **Approve & Generate Video** button defaulting to the AI's pick; tapping a different candidate first overrides the choice before submitting.
 - This is the "best image selection" piece — the AI ranks and recommends, a human decides, matching how the rest of this workflow (plan → approve → execute) is meant to work.
 
+### 6.3 Bias mitigations
+
+Two concrete, targeted fixes are implemented — both scoped to specific, cited failure modes, not a general "debias everything" claim:
+
+- **Representation directive** (`prompts.py`, both `DIRECTOR_INSTRUCTION` and `DIRECTOR_IMAGES_ONLY_INSTRUCTION`) — when a prompt includes people, the Director is instructed to vary who appears (age, gender, skin tone, body type) across the candidate set instead of letting every candidate default to the same look, unless the brief's target audience specifically calls for a narrower depiction. Addresses the documented finding (Stanford HAI, Bianchi et al.) that text-to-image models default to stereotyped, narrow representation even without demographic language in the prompt — the fix is to make the instruction explicit rather than relying on the model's undirected default.
+- **Ranker position-bias mitigation** (`image_ranker.py`) — candidate images are shuffled into random presentation order before every ranking call, each one labeled with its real candidate index so the shuffle doesn't break the response mapping. Previously, candidates were always presented in the same generation order, meaning any positional preference in the Gemini Flash judge (a documented effect in LLM-as-judge research — 10-15 points of win-rate swing from slot order alone) would have systematically favored whichever slot, not whichever image, every single time this pipeline ever ran.
+
+What this is **not**: a comprehensive bias audit, a fairness metric, or a guarantee of balanced output — it's two specific, well-scoped interventions against two specific, cited failure modes. The human approval gate (§6.2) remains the backstop that catches whatever these two don't.
+
 ## 7. Post-completion feedback loop
 
 `POST /api/sessions/{id}/feedback` → `handle_feedback` in `orchestrator.py`:
@@ -151,6 +160,6 @@ Rough cost per fresh URL at the default settings (`IMAGE_CANDIDATES=2`, `VIDEO_D
 
 ## 11. Known gaps / where this is intentionally unfinished
 
-- **No bias/representation check anywhere in the pipeline — not yet implemented, still just researched.** Image prompt diversity (`generate_image_prompts`) means visual variety (angle, composition), not demographic representation — Nano Banana Pro gets whatever its own training bias defaults to, and nothing in the brief or prompts steers it. The image ranker (§4, Creative Director's `generate_and_rank_images`) is also an unmitigated LLM-as-judge: candidates are sent in a single fixed order every call, a known source of position bias in that literature. The human approval gate (§6.2) is a partial mitigation — a person sees the ranker's reasoning and can overrule it — but there's no automated check (e.g. shuffled re-ranking, an explicit representation criterion in the brief) yet. This is under active investigation, not scoped or scheduled.
+- **Bias mitigation is partial, not comprehensive** (see §6.3 for what's implemented — a representation directive in the image prompts, and shuffled presentation order to blunt ranker position bias). What's still missing: no automated check that a candidate set actually came out varied (the directive is a prompt instruction, not a verified constraint — nothing measures the output), no mitigation for self-enhancement/verbosity-style judge bias beyond position, and no bias consideration anywhere outside the image pipeline (music genre choices, voiceover tone/voice selection, scraped-copy interpretation are all unexamined). Further mitigation work is under active research, not yet scoped.
 - **`robots.txt` is not checked before scraping** (noted in the README roadmap).
 - **No automated tests** — this is the immediate next thing to add before layering more features on top, per the current project priority.
