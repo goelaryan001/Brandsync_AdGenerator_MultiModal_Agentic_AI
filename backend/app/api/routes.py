@@ -80,9 +80,13 @@ async def select_hero(
     body: SelectHeroBody,
     background: BackgroundTasks,
 ) -> dict:
-    """Override the auto-ranked hero image with a different already-generated
-    candidate, then re-render only Post-Production (no re-scrape/re-brief/
-    re-image-gen)."""
+    """Confirm the hero image and kick off Post-Production/Veo.
+
+    Doubles as two things: the required approval step after a fresh run
+    pauses post-ranking (pass the ranker's own winner to just approve it),
+    and a post-hoc override on an already-finished video (pass a different
+    candidate). Either way, re-renders only Post-Production — no
+    re-scrape/re-brief/re-image-gen."""
     session = await store.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
