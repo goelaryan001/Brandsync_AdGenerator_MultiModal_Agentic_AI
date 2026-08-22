@@ -95,12 +95,21 @@ Everything is a Pydantic model validated at each handoff — a malformed brief f
 1. `POST /api/generate` → creates a `Session` (in-memory, mirrored to Supabase if configured), kicks off `run_full_pipeline` as a FastAPI background task, returns `session_id` immediately.
 2. Frontend opens `GET /api/sessions/{id}/events` — a Server-Sent Events stream. Every agent action (`thinking`, `tool_call`, `tool_result`, `message`, `handoff`, `error`, `done`) is translated from raw ADK `Event` objects into a `SessionEvent` and pushed onto an `asyncio.Queue`, which the SSE generator drains.
 3. **Cache check first.** If this URL was generated before, `cloud_cache.get(url)` short-circuits the entire pipeline and replays the same event shapes instantly, for free.
-4. **Strategist phase** → **Director phase** → **Post-Production phase**, each wrapped so a failure in one doesn't lose the work of the ones before it (`session.state` accumulates `brand_brief`, then `asset_bundle`, then `final_video_path`; `resume_pipeline` re-enters at whichever key is missing).
-5. On success, the whole `session.state` gets written to `cached_generations` keyed by URL, and any local scratch files get uploaded to Supabase Storage and deleted from disk.
+4. **Strategist phase** → **Director phase**, each wrapped so a failure in one doesn't lose the work of the ones before it (`session.state` accumulates `brand_brief`, then `asset_bundle`; `resume_pipeline` re-enters at whichever key is missing).
+5. **The pipeline stops.** No Post-Production, no Veo spend, until a human approves a hero image — see §6.2. The SSE stream closes with an `awaiting_approval` event; the frontend renders the candidate grid and waits.
+6. Human approves (or overrides) → **Post-Production phase** runs → on success, the whole `session.state` gets written to `cached_generations` keyed by URL, and any local scratch files get uploaded to Supabase Storage and deleted from disk.
 
 ### 6.1 Why SSE and not polling or WebSockets
 
 Generation takes minutes (Veo alone is a long-running async operation polled to completion). SSE gives a one-way live feed with automatic reconnect-and-replay (`session.events` is replayed in full to a client that connects late), without the bidirectional complexity WebSockets would add for a UI that never needs to send data back over the same channel — feedback and hero selection are just separate POSTs.
+
+### 6.2 Human approval gate (best-image selection)
+
+Every candidate image Nano Banana Pro generates becomes its own paid Veo clip regardless of which one leads — so which image is "hero" isn't cosmetic, it's the one irreversible, money-spending decision in the run. Rather than trusting the Gemini Flash ranker's pick outright, the pipeline pauses right after ranking and requires a person to confirm it.
+
+- **Backend**: `_pause_for_hero_approval` (`orchestrator.py`) emits `awaiting_approval` with the ranker's `winner_index` and then returns — `run_full_pipeline` does **not** auto-chain into Post-Production. `POST /api/sessions/{id}/select-hero` (→ `select_hero_image`) is what actually starts Post-Production: pass the ranker's own winner to just approve it, or a different candidate index to override it. The same endpoint doubles as a post-hoc override after a video already exists (re-runs Post-Production, re-pays for Veo, since the video frames have to match the new hero).
+- **Frontend**: `AssetGrid.jsx` renders the ranked candidates with the ranker's reasoning per image and an **Approve & Generate Video** button defaulting to the AI's pick; tapping a different candidate first overrides the choice before submitting.
+- This is the "best image selection" piece — the AI ranks and recommends, a human decides, matching how the rest of this workflow (plan → approve → execute) is meant to work.
 
 ## 7. Post-completion feedback loop
 
@@ -142,7 +151,6 @@ Rough cost per fresh URL at the default settings (`IMAGE_CANDIDATES=2`, `VIDEO_D
 
 ## 11. Known gaps / where this is intentionally unfinished
 
-- **No bias/representation check anywhere in the pipeline.** Image prompt diversity (`generate_image_prompts`) means visual variety (angle, composition), not demographic representation — Nano Banana Pro gets whatever its own training bias defaults to. The image ranker is also an unmitigated LLM-as-judge (fixed candidate order every call — a known source of position bias in that literature).
-- **No human approval gate before Veo runs.** Every candidate image becomes a paid video clip regardless of which one a human would have picked as hero; a hero override after the fact re-pays for Veo rather than avoiding the spend. (A pre-Veo approval-gate implementation exists in git history at commit `2408527` — reverted pending testing, not deleted.)
+- **No bias/representation check anywhere in the pipeline — not yet implemented, still just researched.** Image prompt diversity (`generate_image_prompts`) means visual variety (angle, composition), not demographic representation — Nano Banana Pro gets whatever its own training bias defaults to, and nothing in the brief or prompts steers it. The image ranker (§4, Creative Director's `generate_and_rank_images`) is also an unmitigated LLM-as-judge: candidates are sent in a single fixed order every call, a known source of position bias in that literature. The human approval gate (§6.2) is a partial mitigation — a person sees the ranker's reasoning and can overrule it — but there's no automated check (e.g. shuffled re-ranking, an explicit representation criterion in the brief) yet. This is under active investigation, not scoped or scheduled.
 - **`robots.txt` is not checked before scraping** (noted in the README roadmap).
 - **No automated tests** — this is the immediate next thing to add before layering more features on top, per the current project priority.
